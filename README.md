@@ -204,3 +204,7 @@ npm --prefix admin run build
 
 > **Compliance Note (NDPA 2023):** Complete a Data Protection Impact Assessment (DPIA) with the NDPC prior to live NIN/biometric KYC verification. Never enable `ALLOW_SANDBOX_WALLET` in production.
 
+
+## Monetization roadmap
+
+See [MONETIZATION_ROADMAP.md](MONETIZATION_ROADMAP.md) for what is done, what remains, and how to continue.
