@@ -60,6 +60,20 @@ export function WalletPanel({ onBack, onToast }: WalletPanelProps) {
 
   useEffect(() => {
     loadWallet();
+    // Returning from Paystack checkout: confirm the payment, then clean the URL.
+    const params = new URLSearchParams(window.location.search);
+    const ref = params.get('reference');
+    if (ref && params.get('wallet')) {
+      apiRequest<{ status: string; amountNgn: number }>(`/api/paystack/verify/${encodeURIComponent(ref)}`)
+        .then(async (r) => {
+          await loadWallet(true);
+          if (r.status === 'COMPLETED') onToast(`Added ${formatNgn(r.amountNgn)} to your wallet`);
+          else if (r.status === 'FAILED') onToast('Payment was not completed.', true);
+          else onToast('Payment is still processing. Your balance will update shortly.');
+        })
+        .catch(() => undefined);
+      window.history.replaceState({}, '', window.location.pathname);
+    }
   }, []);
 
   const handleDeposit = async (e: React.FormEvent) => {
@@ -67,13 +81,13 @@ export function WalletPanel({ onBack, onToast }: WalletPanelProps) {
     setBusy(true);
     try {
       const amountNgn = Number(depAmount);
-      const res = await apiRequest<{ reference: string }>('/api/wallet/deposit', {
+      const res = await apiRequest<{ authorizationUrl: string; reference: string }>('/api/paystack/initialize', {
         method: 'POST',
-        body: { amountNgn, channel: depChannel },
+        body: { amountNgn },
       });
-      setModal(null);
-      await loadWallet(true);
-      onToast(`Added ${formatNgn(amountNgn)} (${res.reference})`);
+      // Hand off to Paystack's hosted checkout; we verify on return.
+      window.location.href = res.authorizationUrl;
+      return;
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Deposit failed.', true);
     } finally {
@@ -98,7 +112,7 @@ export function WalletPanel({ onBack, onToast }: WalletPanelProps) {
       setModal(null);
       setWdrAccountNum('');
       await loadWallet(true);
-      onToast(`Sent ${formatNgn(amountNgn)} to ${wdrBank} (${res.reference})`);
+      onToast(`Withdrawal of ${formatNgn(amountNgn)} to ${wdrBank} is processing (${res.reference})`);
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Withdrawal failed.', true);
     } finally {

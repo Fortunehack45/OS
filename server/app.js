@@ -40,6 +40,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sanitizePublicOrigin } from './utils/urlSecurity.js';
 import { registerSocialRoutes } from './routes/social.js';
+import { registerPaystackRoutes, registerPaystackWebhook } from './routes/paystack.js';
 import { registerAdminRoutes } from './routes/admin.js';
 import { registerControlRoutes } from './routes/control.js';
 import { registerMarketRoutes } from './routes/markets.js';
@@ -238,6 +239,9 @@ export function createApp(db, options = {}) {
     }
     next();
   });
+
+  // Paystack webhook needs the raw body for signature verification (before JSON parsing)
+  registerPaystackWebhook(app, db);
 
   // Keep large payload parsing scoped to media-capable paths; protect all other routes with a strict 2mb limit
   const largeJsonParser = express.json({ limit: '110mb' });
@@ -1533,6 +1537,7 @@ export function createApp(db, options = {}) {
   });
 
   // Mount social feed, profile, search, notifications & messaging routes
+  registerPaystackRoutes(app, db, requireAuth, { sensitiveLimiter, isProd });
   registerSocialRoutes(app, db, requireAuth, { sensitiveLimiter, authLimiter, isProd });
 
   // Mount Admin API

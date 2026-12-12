@@ -552,3 +552,13 @@ Every shareable entity on Boo serves server-rendered Open Graph (`og:*`) and Twi
 - **Rust/WASM Engine Benchmarks (`npm run engine:bench`):** `scanMediaMetadata (270KB)` WASM `11.136ms` vs JS `23.766ms` (`2.13x WASM faster`); `analyzePixelForensics (192x192)` WASM `0.767ms` vs JS `1.085ms` (`1.42x WASM faster`); `rankFeed (n=50/500/2000)` JS `0.010ms / 0.198ms / 0.559ms` (kept in JS for small/medium feeds to avoid WASM JSON serialization overhead).
 
 
+
+## Paystack payments
+
+Set on the server (Railway): `PAYSTACK_SECRET_KEY` (Paystack → Settings → API keys & webhooks).
+In the Paystack dashboard set the **Live webhook URL** to `https://<your-api-host>/api/paystack/webhook`
+(this URL must hit the backend, not the Vercel frontend). Events used: `charge.success`,
+`transfer.success`, `transfer.failed`, `transfer.reversed`.
+Deposits go through Paystack checkout (`POST /api/paystack/initialize`); subscriptions are paid from
+the wallet balance; withdrawals use Paystack Transfers (requires Transfers enabled and a funded balance;
+IP whitelisting must include the server's outbound IP if enabled).
