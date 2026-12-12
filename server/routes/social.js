@@ -886,7 +886,7 @@ export function registerSocialRoutes(app, db, requireAuth, options = {}) {
 
     const orderedRows = tab === 'for_you' ? await rankForYouFeed(db, rows, req.user) : rows;
     const slicedRows = orderedRows.slice(0, limit);
-    const hydrated = await hydratePosts(db, slicedRows, req.user.id, getPublicOrigin(req));
+    const hydrated = await hydratePosts(db, slicedRows, req.user.id, getMediaOrigin(req));
     const oldestCreated = rows.length > 0 ? rows[rows.length - 1].created_at : null;
     const payload = {
       tab,
@@ -942,7 +942,7 @@ export function registerSocialRoutes(app, db, requireAuth, options = {}) {
           `, limit);
 
     const orderedRows = tab === 'for_you' ? await rankForYouFeed(db, rows, req.user) : rows;
-    const payload = { tab, posts: await hydratePosts(db, orderedRows, req.user.id, getPublicOrigin(req)) };
+    const payload = { tab, posts: await hydratePosts(db, orderedRows, req.user.id, getMediaOrigin(req)) };
     await cacheService.set(cacheKey, payload, 12);
     res.json(payload);
   });
@@ -1688,7 +1688,7 @@ export function registerSocialRoutes(app, db, requireAuth, options = {}) {
     `, req.user.id, req.user.id);
 
     res.json({
-      posts: await hydratePosts(db, rows, req.user.id, getPublicOrigin(req)),
+      posts: await hydratePosts(db, rows, req.user.id, getMediaOrigin(req)),
       comments: savedComments.map((c) => ({ ...c, liked_by_me: Boolean(c.liked_by_me), bookmarked_by_me: true })),
     });
   });
@@ -1864,7 +1864,7 @@ export function registerSocialRoutes(app, db, requireAuth, options = {}) {
       WHERE p.id = ?
     `, post.id);
     await invalidatePostPreviewCache(post.id);
-    const hydratedEdit = await hydratePosts(db, [row], req.user.id, getPublicOrigin(req));
+    const hydratedEdit = await hydratePosts(db, [row], req.user.id, getMediaOrigin(req));
     res.json({ post: hydratedEdit[0] });
   });
 
@@ -1973,7 +1973,7 @@ export function registerSocialRoutes(app, db, requireAuth, options = {}) {
     `, targetId);
 
     if (!row) return res.status(404).json({ error: 'Post not found.' });
-    const [post] = await hydratePosts(db, [row], req.user.id, getPublicOrigin(req));
+    const [post] = await hydratePosts(db, [row], req.user.id, getMediaOrigin(req));
     res.json({ post });
   });
 
@@ -2043,7 +2043,7 @@ export function registerSocialRoutes(app, db, requireAuth, options = {}) {
     if (row.author_id !== req.user.id) {
       return res.status(403).json({ error: 'You can only view analytics for your own posts.' });
     }
-    const [hydrated] = await hydratePosts(db, [row], req.user.id, getPublicOrigin(req));
+    const [hydrated] = await hydratePosts(db, [row], req.user.id, getMediaOrigin(req));
 
     const counts = await db.get(
       `SELECT
@@ -2085,7 +2085,7 @@ export function registerSocialRoutes(app, db, requireAuth, options = {}) {
       `${baseSelect} WHERE p.author_id = ? AND p.post_type != 'REPOST' ORDER BY p.created_at DESC LIMIT 50`,
       req.user.id
     );
-    const myPosts = await hydratePosts(db, myPostsRows, req.user.id, getPublicOrigin(req));
+    const myPosts = await hydratePosts(db, myPostsRows, req.user.id, getMediaOrigin(req));
 
     const extraRow = await db.get(
       `SELECT
@@ -2120,7 +2120,7 @@ export function registerSocialRoutes(app, db, requireAuth, options = {}) {
        ORDER BY (COALESCE(p.views_count, 0) + COALESCE(p.detail_expands, 0) * 2) DESC, p.created_at DESC
        LIMIT 15`
     );
-    const topPosts = await hydratePosts(db, topRows, req.user.id, getPublicOrigin(req));
+    const topPosts = await hydratePosts(db, topRows, req.user.id, getMediaOrigin(req));
 
     res.json({
       analytics: {
@@ -2940,10 +2940,10 @@ export function registerSocialRoutes(app, db, requireAuth, options = {}) {
     }));
 
     const [posts, hydratedReposts, hydratedCollabs, likes] = await Promise.all([
-      hydratePosts(db, ownPosts, req.user.id, getPublicOrigin(req)),
-      hydratePosts(db, reposts, req.user.id, getPublicOrigin(req)),
-      hydratePosts(db, collabs, req.user.id, getPublicOrigin(req)),
-      isMe ? hydratePosts(db, likedRows, req.user.id, getPublicOrigin(req)) : Promise.resolve([]),
+      hydratePosts(db, ownPosts, req.user.id, getMediaOrigin(req)),
+      hydratePosts(db, reposts, req.user.id, getMediaOrigin(req)),
+      hydratePosts(db, collabs, req.user.id, getMediaOrigin(req)),
+      isMe ? hydratePosts(db, likedRows, req.user.id, getMediaOrigin(req)) : Promise.resolve([]),
     ]);
 
     // "Followed by": people I follow who also follow this profile
@@ -3895,7 +3895,7 @@ export function registerSocialRoutes(app, db, requireAuth, options = {}) {
     }
     postsSql += ` ORDER BY p.created_at DESC LIMIT 30`;
 
-    const posts = await hydratePosts(db, await db.all(postsSql, ...postParams), req.user.id, getPublicOrigin(req));
+    const posts = await hydratePosts(db, await db.all(postsSql, ...postParams), req.user.id, getMediaOrigin(req));
     const trendingHashtags = await db.all(`
       SELECT
         ph.tag,
@@ -5734,6 +5734,8 @@ export function registerSocialRoutes(app, db, requireAuth, options = {}) {
       .replace(/'/g, '&#39;');
 
   const getPublicOrigin = (req) => sanitizePublicOrigin(req, { isProd });
+  // Media/API asset URLs must point at the host that actually serves /api/*
+  const getMediaOrigin = (req) => sanitizePublicOrigin(req, { isProd, allowBackendHost: true });
 
   const loadSharePost = async (postId) => {
     const raw = await db.get(`

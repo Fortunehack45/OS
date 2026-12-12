@@ -410,6 +410,7 @@ export function sanitizePublicOrigin(req, options = {}) {
   const {
     fallback = process.env.PUBLIC_ORIGIN || process.env.CLIENT_URL || 'https://boo.ng',
     isProd = process.env.NODE_ENV === 'production',
+    allowBackendHost = false,
   } = options;
 
   let cleanFallback = 'https://boo.ng';
@@ -456,6 +457,7 @@ export function sanitizePublicOrigin(req, options = {}) {
   })();
   if (
     isProd &&
+    !allowBackendHost &&
     hostname !== fallbackHost &&
     (hostname.endsWith('.up.railway.app') || hostname.endsWith('.onrender.com'))
   ) {

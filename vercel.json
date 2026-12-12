@@ -38,6 +38,7 @@
     { "source": "/c/:id", "destination": "https://boo-app-production-19b8f0cc.up.railway.app/c/:id" },
     { "source": "/g/:id", "destination": "https://boo-app-production-19b8f0cc.up.railway.app/g/:id" },
     { "source": "/u/:username", "destination": "https://boo-app-production-19b8f0cc.up.railway.app/u/:username" },
+    { "source": "/api/media/(.*)", "destination": "https://boo-app-production-19b8f0cc.up.railway.app/api/media/$1" },
     { "source": "/api/og/(.*)", "destination": "https://boo-app-production-19b8f0cc.up.railway.app/api/og/$1" },
     { "source": "/api/communities/:id/avatar", "destination": "https://boo-app-production-19b8f0cc.up.railway.app/api/communities/:id/avatar" },
     { "source": "/api/groups/:id/avatar", "destination": "https://boo-app-production-19b8f0cc.up.railway.app/api/groups/:id/avatar" },
