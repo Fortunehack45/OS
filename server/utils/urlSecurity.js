@@ -449,6 +449,19 @@ export function sanitizePublicOrigin(req, options = {}) {
     return parsed.origin;
   }
 
+  // Backend-only hosts (Railway/Render) must never leak into shared links or
+  // redirects; always point people at the public web app instead.
+  const fallbackHost = (() => {
+    try { return new URL(cleanFallback).hostname; } catch { return ''; }
+  })();
+  if (
+    isProd &&
+    hostname !== fallbackHost &&
+    (hostname.endsWith('.up.railway.app') || hostname.endsWith('.onrender.com'))
+  ) {
+    return cleanFallback;
+  }
+
   if (
     trustedHosts.has(parsed.host.toLowerCase()) ||
     trustedHosts.has(hostname) ||

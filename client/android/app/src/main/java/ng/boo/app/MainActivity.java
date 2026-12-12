@@ -79,6 +79,11 @@ public class MainActivity extends BridgeActivity {
       if (path != null && path.length() > 1) {
         postId = path.substring(1).split("/")[0];
       }
+    } else if ("https".equals(data.getScheme())) {
+      String path = data.getPath();
+      if (path != null && path.startsWith("/p/") && path.length() > 3) {
+        postId = path.substring(3).split("/")[0];
+      }
     }
     if (postId != null && !postId.isEmpty() && getBridge() != null && getBridge().getWebView() != null) {
       final String safeId = postId.replaceAll("[^a-zA-Z0-9_-]", "");

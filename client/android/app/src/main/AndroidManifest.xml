@@ -32,6 +32,15 @@
                 <data android:scheme="boo" android:host="p" />
             </intent-filter>
 
+            <!-- Open shared https://boosocial.app/p/:id links directly in the app when installed -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="boosocial.app" android:pathPrefix="/p/" />
+                <data android:scheme="https" android:host="www.boosocial.app" android:pathPrefix="/p/" />
+            </intent-filter>
+
         </activity>
 
         <provider
