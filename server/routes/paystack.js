@@ -2,6 +2,8 @@ import crypto from 'node:crypto';
 import express from 'express';
 import { z } from 'zod';
 import { sanitizePublicOrigin } from '../utils/urlSecurity.js';
+import * as ledger from '../services/ledger.js';
+import { getAllSettings, getSetting, setSetting } from '../services/settings.js';
 
 const PAYSTACK_API = 'https://api.paystack.co';
 
@@ -51,10 +53,23 @@ export function registerPaystackWebhook(app, db) {
     } catch {
       return res.sendStatus(400);
     }
+    // Replay/duplicate protection: one row per (provider, event key). Already-processed events are ACKed.
+    const eventKey = `${event?.event}:${event?.data?.id ?? ''}:${event?.data?.reference ?? ''}`;
+    const payloadHash = crypto.createHash('sha256').update(raw).digest('hex');
+    const now = new Date().toISOString();
+    await db.run(
+      `INSERT INTO payment_events (id, provider, event_key, event_type, payload_hash, status, received_at)
+       VALUES (?, 'paystack', ?, ?, ?, 'RECEIVED', ?) ON CONFLICT (provider, event_key) DO NOTHING`,
+      id(), eventKey, String(event?.event || ''), payloadHash, now
+    );
+    const rec = await db.get(`SELECT id, status FROM payment_events WHERE provider = 'paystack' AND event_key = ?`, eventKey);
+    if (rec?.status === 'PROCESSED') return res.sendStatus(200);
     try {
       await handleEvent(db, event);
+      await db.run(`UPDATE payment_events SET status = 'PROCESSED', processed_at = ?, attempts = attempts + 1 WHERE id = ?`, new Date().toISOString(), rec.id);
     } catch (err) {
       console.error('[paystack webhook]', err);
+      await db.run(`UPDATE payment_events SET status = 'FAILED', last_error = ?, attempts = attempts + 1 WHERE id = ?`, String(err.message).slice(0, 300), rec.id);
       return res.sendStatus(500); // Paystack will retry
     }
     return res.sendStatus(200);
@@ -87,13 +102,7 @@ async function settleDeposit(db, reference, paidKobo) {
       reference
     );
     if (!flip?.changes) return { ok: true, already: true };
-    await ensureWallet(tx, row.user_id);
-    await tx.run(
-      `UPDATE wallets SET available_balance_ngn = available_balance_ngn + ?, updated_at = ? WHERE user_id = ?`,
-      row.amount_ngn,
-      new Date().toISOString(),
-      row.user_id
-    );
+    await ledger.creditDeposit(tx, { userId: row.user_id, amountKobo: row.amount_ngn * 100, reference });
     return { ok: true };
   });
 }
@@ -111,13 +120,10 @@ async function settleWithdrawal(db, reference, success) {
       success ? 'COMPLETED' : 'FAILED',
       reference
     );
-    if (!flip?.changes || success) return;
-    await tx.run(
-      `UPDATE wallets SET available_balance_ngn = available_balance_ngn + ?, updated_at = ? WHERE user_id = ?`,
-      row.amount_ngn,
-      new Date().toISOString(),
-      row.user_id
-    );
+    if (!flip?.changes) return;
+    const args = { userId: row.user_id, amountKobo: row.amount_ngn * 100, reference };
+    if (success) await ledger.settleWithdrawal(tx, args);
+    else await ledger.releaseWithdrawal(tx, args);
   });
 }
 
@@ -227,7 +233,7 @@ export function registerPaystackRoutes(app, db, requireAuth, options = {}) {
 
   // ---- Withdrawal via Paystack Transfers (overrides the legacy route) -----
   const withdrawSchema = z.object({
-    amountNgn: z.number().int().min(1000, 'Minimum withdrawal is ₦1,000').max(10000000),
+    amountNgn: z.number().int().positive().max(10000000),
     bankName: z.string().min(2).max(60),
     accountNumber: z.string().regex(/^\d{10}$/, 'Enter a valid 10-digit Nigerian NUBAN account number'),
     accountName: z.string().max(80).optional(),
@@ -238,6 +244,10 @@ export function registerPaystackRoutes(app, db, requireAuth, options = {}) {
     const parsed = withdrawSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid withdrawal details' });
     const { amountNgn, bankName, accountNumber } = parsed.data;
+    const minKobo = await getSetting(db, 'min_withdrawal_kobo');
+    if (amountNgn * 100 < minKobo) {
+      return res.status(400).json({ error: `Minimum withdrawal is ₦${(minKobo / 100).toLocaleString('en-NG')}.` });
+    }
 
     let bank;
     let resolvedName;
@@ -257,22 +267,26 @@ export function registerPaystackRoutes(app, db, requireAuth, options = {}) {
     const now = new Date().toISOString();
 
     // Debit first (atomic) and record as PENDING; refunded if the transfer fails.
-    const debited = await db.transaction(async (tx) => {
+    let debited = false;
+    try {
+      debited = await db.transaction(async (tx) => {
       await ensureWallet(tx, req.user.id);
-      const debit = await tx.run(
-        `UPDATE wallets SET available_balance_ngn = available_balance_ngn - ?,
-           bank_name = ?, account_last4 = ?, account_name = ?, updated_at = ?
-         WHERE user_id = ? AND available_balance_ngn >= ?`,
-        amountNgn, bank.name, last4, resolvedName, now, req.user.id, amountNgn
+      // Throws INSUFFICIENT_FUNDS → whole transaction (including partial ledger rows) rolls back.
+      await ledger.reserveWithdrawal(tx, { userId: req.user.id, amountKobo: amountNgn * 100, reference });
+      await tx.run(
+        `UPDATE wallets SET bank_name = ?, account_last4 = ?, account_name = ? WHERE user_id = ?`,
+        bank.name, last4, resolvedName, req.user.id
       );
-      if (!debit?.changes) return false;
       await tx.run(
         `INSERT INTO wallet_transactions (id, user_id, type, amount_ngn, status, reference, description, channel, created_at)
          VALUES (?, ?, 'WITHDRAWAL', ?, 'PENDING', ?, ?, 'Paystack Transfer', ?)`,
         id(), req.user.id, amountNgn, reference, `Payout to ${bank.name} •••• ${last4} (${resolvedName})`, now
       );
       return true;
-    });
+      });
+    } catch (e) {
+      if (e.code !== 'INSUFFICIENT_FUNDS') throw e;
+    }
     if (!debited) return res.status(400).json({ error: 'Insufficient available balance for this withdrawal.' });
 
     try {
@@ -292,5 +306,38 @@ export function registerPaystackRoutes(app, db, requireAuth, options = {}) {
 
     const wallet = await db.get('SELECT * FROM wallets WHERE user_id = ?', req.user.id);
     res.status(202).json({ wallet, reference, status: 'PENDING' });
+  });
+
+  // ---- Ledger-backed balances & admin settings ----------------------------
+  app.get('/api/wallet/balances', requireAuth, async (req, res) => {
+    const b = await ledger.getBalances(db, req.user.id);
+    const minWithdrawalKobo = await getSetting(db, 'min_withdrawal_kobo');
+    res.json({
+      ...b,
+      minWithdrawalKobo,
+      withdrawalEligible: b.availableKobo >= minWithdrawalKobo,
+    });
+  });
+
+  const requireAdmin = (req, res, next) =>
+    req.user?.role === 'admin' ? next() : res.status(403).json({ error: 'Admin access required.' });
+
+  app.get('/api/admin/finance/settings', requireAuth, requireAdmin, async (_req, res) => {
+    res.json({ settings: await getAllSettings(db) });
+  });
+
+  app.put('/api/admin/finance/settings/:key', requireAuth, requireAdmin, limiter, async (req, res) => {
+    const body = z.object({ value: z.number().int(), reason: z.string().min(3).max(300) }).safeParse(req.body);
+    if (!body.success) return res.status(400).json({ error: 'value (integer) and reason are required.' });
+    try {
+      await setSetting(db, req.params.key, body.data.value, { actorId: req.user.id, reason: body.data.reason });
+      res.json({ settings: await getAllSettings(db) });
+    } catch (err) {
+      res.status(400).json({ error: err.message });
+    }
+  });
+
+  app.get('/api/admin/finance/ledger-integrity', requireAuth, requireAdmin, async (_req, res) => {
+    res.json(await ledger.verifyLedgerIntegrity(db));
   });
 }

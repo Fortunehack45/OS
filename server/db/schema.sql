@@ -933,3 +933,77 @@ CREATE INDEX IF NOT EXISTS idx_pw_reset_email ON password_reset_tokens(email, cr
 
 
 
+
+-- =============================================================================
+-- 20. MONETIZATION FOUNDATION — double-entry ledger, settings, payment events
+--     All money is stored as integer kobo (1 NGN = 100 kobo). Never floats.
+--     Postgres-only hardening (immutability triggers, balance trigger, RLS)
+--     lives in db/migrations/001_ledger_hardening.postgres.sql.
+-- =============================================================================
+CREATE TABLE IF NOT EXISTS ledger_accounts (
+  id TEXT PRIMARY KEY,
+  code TEXT NOT NULL UNIQUE,
+  owner_user_id TEXT REFERENCES users(id) ON DELETE RESTRICT,
+  kind TEXT NOT NULL CHECK(kind IN ('asset', 'liability', 'revenue', 'expense')),
+  normal_side TEXT NOT NULL CHECK(normal_side IN ('DEBIT', 'CREDIT')),
+  non_negative INTEGER NOT NULL DEFAULT 0,
+  -- Cached balance for fast reads / overspend guard. The entries are authoritative;
+  -- verifyLedgerIntegrity() recomputes and compares.
+  balance_kobo BIGINT NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ledger_accounts_owner ON ledger_accounts(owner_user_id);
+
+CREATE TABLE IF NOT EXISTS ledger_transactions (
+  id TEXT PRIMARY KEY,
+  reference TEXT NOT NULL UNIQUE,
+  type TEXT NOT NULL,
+  description TEXT NOT NULL,
+  actor_id TEXT,
+  actor_reason TEXT,
+  related_type TEXT,
+  related_id TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS ledger_entries (
+  id TEXT PRIMARY KEY,
+  transaction_id TEXT NOT NULL REFERENCES ledger_transactions(id) ON DELETE RESTRICT,
+  account_id TEXT NOT NULL REFERENCES ledger_accounts(id) ON DELETE RESTRICT,
+  direction TEXT NOT NULL CHECK(direction IN ('DEBIT', 'CREDIT')),
+  amount_kobo BIGINT NOT NULL CHECK(amount_kobo > 0),
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ledger_entries_tx ON ledger_entries(transaction_id);
+CREATE INDEX IF NOT EXISTS idx_ledger_entries_account ON ledger_entries(account_id, created_at);
+
+CREATE TABLE IF NOT EXISTS app_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_by TEXT,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS app_settings_history (
+  id TEXT PRIMARY KEY,
+  key TEXT NOT NULL,
+  old_value TEXT,
+  new_value TEXT NOT NULL,
+  changed_by TEXT,
+  reason TEXT,
+  changed_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS payment_events (
+  id TEXT PRIMARY KEY,
+  provider TEXT NOT NULL,
+  event_key TEXT NOT NULL,
+  event_type TEXT NOT NULL,
+  payload_hash TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'RECEIVED' CHECK(status IN ('RECEIVED', 'PROCESSED', 'FAILED')),
+  attempts INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT,
+  received_at TEXT NOT NULL,
+  processed_at TEXT,
+  UNIQUE(provider, event_key)
+);

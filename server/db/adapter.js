@@ -3,6 +3,12 @@ import pg from 'pg';
 const { Pool } = pg;
 
 const BOO_TABLES = [
+  'app_settings_history',
+  'app_settings',
+  'ledger_accounts',
+  'ledger_transactions',
+  'ledger_entries',
+  'payment_events',
   'accredited_labs',
   'ai_agents',
   'ai_invocation_logs',
